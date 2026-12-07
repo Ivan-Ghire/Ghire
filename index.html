@@ -367,6 +367,7 @@
 
   <div class="btn-row">
     <button id="btnCopiarWord" class="word-btn" type="button">📋 Copiar directo para Word</button>
+    <button id="btnDescargarPdf" class="word-btn" type="button">📄 Descargar PDF</button>
     <button id="btnLimpiar" class="sec-btn" type="button">Limpiar todo</button>
   </div>
 
@@ -3321,6 +3322,124 @@ function copiarDirectoParaWord() {
   }
 }
 
+// ===== Descargar PDF (hoja 23,5 x 16 cm horizontal; mismas tablas que "Copiar directo para Word") =====
+function cargarJsPdf(cb, errCb) {
+  if (window.jspdf && window.jspdf.jsPDF) { cb(); return; }
+  var s = document.createElement("script");
+  s.src = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js";
+  s.onload = cb;
+  s.onerror = function() { errCb(); };
+  document.head.appendChild(s);
+}
+
+function construirPdf() {
+  var jsPDF = window.jspdf.jsPDF;
+  var pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: [235, 160] });
+  var PW = 235, PH = 160, MX = 21.5, MT = 20;
+  var doc = new DOMParser().parseFromString(rawHtmlParaWord, "text/html");
+  var y = MT, primera = true;
+
+  function hexRgb(st) {
+    var m = /color:\s*#([0-9a-fA-F]{6})/.exec(st || "");
+    var h = m ? m[1] : "000000";
+    return [parseInt(h.substr(0, 2), 16), parseInt(h.substr(2, 2), 16), parseInt(h.substr(4, 2), 16)];
+  }
+  function nuevaPagina() { if (!primera) pdf.addPage([235, 160], "landscape"); primera = false; y = MT; }
+
+  function dibujaTabla(t, rowH) {
+    var filas = t.querySelectorAll("tr"), anchos = [], total = 0, i, j;
+    var celdas0 = filas[0].querySelectorAll("td");
+    for (j = 0; j < celdas0.length; j++) {
+      var m = /width:\s*([\d.]+)cm/.exec(celdas0[j].getAttribute("style") || "");
+      var w = m ? parseFloat(m[1]) * 10 : 25;
+      anchos.push(w); total += w;
+    }
+    var x0 = (PW - total) / 2;
+    for (i = 0; i < filas.length; i++) {
+      var col = hexRgb(filas[i].getAttribute("style"));
+      var celdas = filas[i].querySelectorAll("td"), x = x0;
+      for (j = 0; j < celdas.length; j++) {
+        var cx = x + anchos[j] / 2, ty = y + rowH * 0.68;
+        var nodos = celdas[j].childNodes, partes = [], ancho = 0, k;
+        for (k = 0; k < nodos.length; k++) {
+          var tx = nodos[k].textContent;
+          if (!tx) continue;
+          var hl = nodos[k].nodeType === 1 && /ffff00/i.test(nodos[k].getAttribute("style") || "");
+          partes.push({ t: tx, hl: hl });
+          ancho += pdf.getTextWidth(tx);
+        }
+        var px = cx - ancho / 2;
+        for (k = 0; k < partes.length; k++) {
+          var wt = pdf.getTextWidth(partes[k].t);
+          if (partes[k].hl) { pdf.setFillColor(255, 255, 0); pdf.rect(px - 0.6, y + rowH * 0.12, wt + 1.2, rowH * 0.72, "F"); }
+          pdf.setTextColor(col[0], col[1], col[2]);
+          pdf.text(partes[k].t, px, ty);
+          px += wt;
+        }
+        x += anchos[j];
+      }
+      y += (Array.isArray(rowH) ? rowH[i] : rowH);
+    }
+  }
+
+  var hijos = doc.body.children;
+  for (var n = 0; n < hijos.length; n++) {
+    var el = hijos[n], tag = el.tagName;
+    if (tag === "BR") { if (el.getAttribute("clear") === "all") nuevaPagina(); else y += 3; continue; }
+    if (primera) nuevaPagina();
+    if (tag === "P") {
+      var tt = el.textContent.trim();
+      if (/puede contener errores/i.test(tt)) {
+        pdf.setFont("helvetica", "normal"); pdf.setFontSize(10); pdf.setTextColor(64, 64, 64);
+        pdf.text(tt, PW / 2, y + 6, { align: "center" });
+      } else {
+        pdf.setFont("helvetica", "normal"); pdf.setFontSize(12); pdf.setTextColor(0, 0, 0);
+        pdf.text(tt, MX, y + 4); y += 12;
+      }
+    } else if (tag === "TABLE") {
+      pdf.setFont("helvetica", "normal"); pdf.setFontSize(12);
+      var nf = el.querySelectorAll("tr").length;
+      var rowH = nf <= 2 ? 8 : Math.min(7, (PH - MT - 15 - y) / nf);
+      dibujaTabla(el, rowH);
+      y += (nf <= 2 ? 8 : 0);
+    } else if (tag === "DIV") {
+      pdf.setFont("helvetica", "bold"); pdf.setFontSize(12); pdf.setTextColor(71, 85, 105);
+      pdf.text(el.textContent.trim(), MX, y + 4); y += 12;
+    }
+  }
+  return pdf;
+}
+
+function descargarPdf() {
+  var inputEl = document.getElementById("inputText");
+  if (!inputEl || !inputEl.value.trim()) {
+    mostrarAviso("El cuadro está vacío. Introduce un turno o selecciona una fecha.", "err");
+    return;
+  }
+  var count = ejecutarProcesamiento();
+  if (count === 0) return;
+  mostrarAviso("Generando PDF...", "ok");
+  cargarJsPdf(function() {
+    try {
+      var pdf = construirPdf();
+      var m = /^\s*(turno\s+\w+)[^\n]*?(\d{1,2})\/(\d{1,2})\/(\d{4})/i.exec(inputEl.value);
+      var nombre = m ? ("turno_" + m[1].split(/\s+/)[1] + "_" + ("0" + m[2]).slice(-2) + "_" + ("0" + m[3]).slice(-2) + "_" + m[4]) : "turnos";
+      if (count > 1) nombre = "turnos_" + (m ? m[2] + "_" + m[3] : "varios");
+      var blob = pdf.output("blob");
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url; a.download = nombre + ".pdf";
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function() { URL.revokeObjectURL(url); }, 60000);
+      mostrarAviso("PDF generado (" + count + " turno" + (count > 1 ? "s" : "") + "). Si no se descarga, mira la carpeta Descargas.", "ok");
+    } catch (e) {
+      mostrarAviso("No se pudo crear el PDF: " + e.message, "err");
+    }
+  }, function() {
+    mostrarAviso("No se pudo cargar el generador de PDF (hace falta conexión a internet).", "err");
+  });
+}
+
 function inicializarDatalist() {
   var dl = document.getElementById("turnosList");
   var todos = {};
@@ -3362,6 +3481,8 @@ document.addEventListener("DOMContentLoaded", function() {
   var badge = document.getElementById("fechaBadge");
 
   if (btnW) btnW.addEventListener("click", copiarDirectoParaWord);
+  var btnP = document.getElementById("btnDescargarPdf");
+  if (btnP) btnP.addEventListener("click", descargarPdf);
 
   if (btnL) btnL.addEventListener("click", function() {
     txt.value = "";
