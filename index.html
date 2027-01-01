@@ -2,14 +2,6 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<!-- Google Analytics 4: sustituye ID de medición -->
-<script async src="https://www.googletagmanager.com/gtag/js?id=G-BMG35P4TVF"></script>
-<script>
-  window.dataLayer = window.dataLayer || [];
-  function gtag(){dataLayer.push(arguments);}
-  gtag('js', new Date());
-  gtag('config', 'G-BMG35P4TVF');
-</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TAREAS DESDE 4 ENERO + TAREAS SOLO 05/01/2027, 06/01/2027</title>
 
@@ -2622,6 +2614,7 @@ function procesarUnTurno(bloqueTexto) {
     }
 
     services.push({
+      segundoAgente: /\bcond\s+2[º°o]?\s+agte\b/i.test(rawLine),
       tren: tren || "—",
       toma: toma,
       inicioHora: inicioHora,
@@ -2655,6 +2648,7 @@ function procesarUnTurno(bloqueTexto) {
   var jornadaTotalMin = diffMinutes(primeraToma, ultimoDeje);
 
   var conduccionTotalMin = 0;
+  var segundoAgenteMin = 0;
   var descansoTotalMin = 0;
   var descansosFilas = [];
 
@@ -2668,6 +2662,7 @@ function procesarUnTurno(bloqueTexto) {
     } else if (s.isConduccion) {
       duracionFila = duracionServicio;
       conduccionTotalMin += duracionServicio;
+      if (s.segundoAgente) segundoAgenteMin += duracionServicio;
     } else if (s.isSinServicio) {
       duracionFila = duracionServicio;
     } else {
@@ -2758,6 +2753,8 @@ function procesarUnTurno(bloqueTexto) {
   md += "| :---: | :---: | :---: | :---: | :---: |\n";
   md += "| " + limite + " | " + formatDuration(jornadaTotalMin) + " | " + formatDuration(conduccionTotalMin) + " | " + formatDuration(descansoTotalMin) + " | " + fatigaReport + " |\n\n";
 
+  var desgloseAgente = "Incluido en conducción efectiva como segundo agente: " + formatDuration(segundoAgenteMin);
+  if (segundoAgenteMin) md += desgloseAgente + "\n\n";
   md += "| tren | tele | toma | inicio | fin | deje | conducción | descanso |\n";
   md += "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |\n";
 
@@ -2766,7 +2763,7 @@ function procesarUnTurno(bloqueTexto) {
     var dm = descansosFilas[m];
     var tomaCol = (sm.toma !== "—") ? sm.toma : "—";
     var dejeCol = (sm.deje !== "—") ? sm.deje : "—";
-    md += "| " + sm.tren + " | " + codigoParaServicio(sm, dObj, festivoCheckbox) + " | " + tomaCol + " | " + sm.inicioHora + " " + sm.inicioSigla + " | " + sm.finHora + " " + sm.finSigla + " | " + dejeCol + " | " + formatDuration(dm.condMin) + " | " + dm.descStr + " |\n";
+    md += "| " + sm.tren + (sm.segundoAgente ? " COND 2º AGTE" : "") + " | " + codigoParaServicio(sm, dObj, festivoCheckbox) + " | " + tomaCol + " | " + sm.inicioHora + " " + sm.inicioSigla + " | " + sm.finHora + " " + sm.finSigla + " | " + dejeCol + " | " + formatDuration(dm.condMin) + " | " + dm.descStr + " |\n";
   }
 
   var t1HeaderStyle = "border: none !important; mso-border-alt: none !important; padding: 4px 0px 8px 0px; font-family: Calibri, sans-serif; font-size: 12pt; font-weight: normal; text-align: center; white-space: nowrap;";
@@ -2798,6 +2795,8 @@ function procesarUnTurno(bloqueTexto) {
   htmlWord += '<td style="' + t1DataStyle + '">' + fatigaContenidoWord + '</td>';
   htmlWord += '</tr>';
   htmlWord += '</table><br style="line-height: 8pt;">';
+
+  if (segundoAgenteMin) htmlWord += '<p style="font-family: Calibri, sans-serif; font-size: 10pt; text-align: center;">' + desgloseAgente + '</p>';
 
   // Tabla 2: Servicios
   htmlWord += '<table border="0" align="center" cellpadding="0" cellspacing="0" style="border-collapse: collapse; border: none !important; mso-border-alt: none !important; font-family: Calibri, sans-serif; font-size: 12pt; width: 18.15cm; max-width: 18.15cm; margin-left: auto; margin-right: auto; table-layout: fixed;">';
@@ -2838,7 +2837,8 @@ function procesarUnTurno(bloqueTexto) {
     var viajero = esViajero(sn.tren);
     var celdas = [
       sn.tren, codigoParaServicio(sn, dObj, festivoCheckbox), tomaC, sn.inicioHora + ' ' + sn.inicioSigla,
-      finTxt, dejeC, formatDuration(dn.condMin), descTxt
+      finTxt, dejeC, formatDuration(dn.condMin) +
+        (sn.segundoAgente ? '<br><span style="font-size: 8pt; white-space: normal;">COND 2º AGTE</span>' : ''), descTxt
     ];
     for (var c = 0; c < celdas.length; c++) {
       var contenido = celdas[c];
@@ -2852,7 +2852,7 @@ function procesarUnTurno(bloqueTexto) {
   htmlWord += '</table>';
 
   var fixSiglas = function(txt) {
-    return txt.toLowerCase().replace(/\([a-z]{2}\)/gi, function(match) {
+    return txt.toLowerCase().replace(/cond 2º agte/g, "COND 2º AGTE").replace(/\([a-z]{2}\)/gi, function(match) {
       return match.toUpperCase();
     });
   };
@@ -3061,12 +3061,11 @@ function buscarYDesplegarTurno() {
     for (var q0 = 0; q0 < ciclo.length; q0++) {
       var nC = ciclo[q0].n;
       var dC = new Date(f0.getFullYear(), f0.getMonth(), f0.getDate() + ciclo[q0].i);
-      var fest = evaluarFestivoCompleto(dC).esFestivo;
+      var fest = ciclo[q0].i === 0 ? checkFestivo.checked : evaluarFestivoCompleto(dC).esFestivo;
       var letC = fest ? (dC.getDay() === 6 ? "S" : "D") : letraDia(dC);
       var fTxt = ("0" + dC.getDate()).slice(-2) + "/" + ("0" + (dC.getMonth() + 1)).slice(-2) + "/" + dC.getFullYear();
       var hitC = buscarEntradaTurno(nC, dC);
       if (!hitC) { avisosC.push("Día " + (ciclo[q0].i + 1) + ": " + sinTurno113(nC,dC)); continue; }
-      try { if (window.gtag) gtag('event', 'buscar_turno', { turno: nC, ciclo: 1 }); } catch (e) {}
       var entC = hitC.ent;
       var bdC = elegirBanda(entC.b, letC, fest);
       if (bdC) {
@@ -3096,14 +3095,6 @@ function buscarYDesplegarTurno() {
     mostrarAviso("Selecciona la fecha de consulta para aplicar el plan correcto.", "err"); return;
   }
 
-  // Analytics: turno consultado (solo si existe en la base de datos)
-  try {
-    var _a = limpiarNumTurno(rawNum), _b = limpiarNumTurno(rawNum2);
-    if (window.gtag) {
-      if (_a && turnosGraficoDB[_a]) gtag('event', 'buscar_turno', { turno: _a });
-      if (_b && turnosGraficoDB[_b]) gtag('event', 'buscar_turno', { turno: _b, comparador: 1 });
-    }
-  } catch (e) {}
 
   if (/\b(sd|s\/d|festivo)\b/i.test(rawNum)) {
     checkFestivo.checked = true;
@@ -3449,5 +3440,17 @@ document.addEventListener("DOMContentLoaded", function() {
 });
 </script>
 
+<script data-goatcounter="https://ghire.goatcounter.com/count"
+       async src="//gc.zgo.at/count.js"></script>
+<script>
+ window.addEventListener('load', function () {
+   var espera = setInterval(function () {
+     if (window.goatcounter && window.goatcounter.visit_count) {
+       clearInterval(espera);
+       window.goatcounter.visit_count({ append: 'body', path: 'TOTAL' });
+     }
+   }, 200);
+ });
+</script>
 </body>
 </html>
